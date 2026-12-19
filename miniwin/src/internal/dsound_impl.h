@@ -65,7 +65,8 @@ struct DirectSoundBufferImpl : public IDirectSoundBuffer {
 	bool Is3D() const { return m_spatialized; }
 	void BeforeMix();
 	void AfterMix();
-	void Apply3D();
+	void Apply3D(const DS3DListenerParams& listener);
+	void UpdatePan(const DS3DListenerParams& listener);
 	void SetRolloff(float rolloff);
 
 	DS3DBufferParams m_3d;
@@ -89,7 +90,7 @@ private:
 		size_t channelMapCap
 	);
 	ma_uint64 Read(float* out, ma_uint64 frameCount);
-	void ConvertFrames(float* out, ma_uint32 pos, ma_uint32 count, bool silent);
+	void ConvertFrames(float* out, ma_uint32 pos, ma_uint32 count, bool silent, float* gain, const float* step);
 
 	static const ma_data_source_vtable g_vtable;
 
@@ -124,6 +125,9 @@ private:
 	std::atomic<bool> m_holding;
 	std::atomic<ma_uint32> m_restoreFrom;
 	std::atomic<bool> m_fresh[2];
+	std::atomic<float> m_targetGain[2];
+	std::atomic<bool> m_snapGain;
+	float m_gain[2];
 };
 
 struct DirectSoundPrimaryBufferImpl : public IDirectSoundBuffer {
