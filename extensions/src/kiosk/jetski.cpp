@@ -46,6 +46,7 @@ MxBool HasIsleJetski()
 
 void StartJetskiRace()
 {
+	GetAct1State()->m_playedExitExplanation = TRUE;
 	GetAct1State()->SetState(Act1State::e_transitionToJetski);
 	GetIsle()->SetDestLocation(LegoGameState::e_jetrace);
 	VideoManager()->SetRender3D(FALSE);
@@ -63,6 +64,12 @@ void StartJetskiBuild()
 	if (buildState && buildState->m_introductionCounter == 0) {
 		buildState->m_introductionCounter = 2;
 	}
+
+	if (buildState) {
+		buildState->m_playedExitScript = TRUE;
+	}
+
+	HoldScenes(TRUE);
 
 	GetAct1State()->SetState(Act1State::e_none);
 	GetIsle()->SetDestLocation(LegoGameState::e_jetskibuild);
