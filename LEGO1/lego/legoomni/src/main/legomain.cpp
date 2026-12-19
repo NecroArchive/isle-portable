@@ -1,6 +1,7 @@
 #include "legomain.h"
 
 #include "3dmanager/lego3dmanager.h"
+#include "extensions/kiosk.h"
 #include "extensions/multiplayer.h"
 #include "extensions/siloader.h"
 #include "extensions/thirdpersoncamera.h"
@@ -572,6 +573,8 @@ void LegoOmni::NotifyCurrentEntity(const MxNotificationParam& p_param)
 {
 	LegoWorld* currentWorld = GetCurrentWorld();
 	if (currentWorld) {
+		Extension<KioskExt>::Call(Kiosk::HandleNotifyCurrentEntity, currentWorld, p_param);
+
 		auto result =
 			Extension<SiLoaderExt>::Call(SI::HandleNotifyCurrentEntity, currentWorld, p_param).value_or(std::nullopt);
 		if (result && result.value()) {
