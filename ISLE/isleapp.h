@@ -64,6 +64,14 @@ public:
 
 	MxResult VerifyFilesystem();
 	void DetectGameVersion();
+	static SDL_Cursor* CreateGameCursor(
+		const CursorBitmap* p_bitmap,
+		int p_hotX,
+		int p_hotY,
+		SDL_SystemCursor p_systemCursor,
+		float p_scale
+	);
+	void UpdateCursorScale(float p_scale);
 
 private:
 	struct Config;
