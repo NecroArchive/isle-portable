@@ -1618,6 +1618,13 @@ inline bool IsleApp::Tick()
 
 #ifdef EXTENSIONS
 	Extensions::KioskExt::Tick();
+
+	if (!m_gameStarted && Extensions::KioskExt::IsBooted()) {
+		m_gameStarted = TRUE;
+#ifdef __EMSCRIPTEN__
+		Emscripten_SetupWindow((SDL_Window*) m_windowHandle);
+#endif
+	}
 #endif
 
 	if (g_startupDelay == 0) {
