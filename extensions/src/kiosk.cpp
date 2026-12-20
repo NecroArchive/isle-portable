@@ -14,9 +14,12 @@
 #include "legoinputmanager.h"
 #include "legomain.h"
 #include "legosoundmanager.h"
+#include "legoutils.h"
+#include "legovideomanager.h"
 #include "legoworld.h"
 #include "misc.h"
 #include "mxactionnotificationparam.h"
+#include "mxaudiopresenter.h"
 #include "mxbackgroundaudiomanager.h"
 #include "mxdsaction.h"
 #include "scripts.h"
@@ -51,6 +54,8 @@ enum Phase {
 };
 
 const Uint64 c_settleTime = 750;
+const MxS32 c_showFrames = 4;
+const Uint64 c_revealHold = 350;
 const Uint64 c_setupTimeout = 60000;
 const Uint64 c_quitDelay = 1500;
 const Uint64 c_idleWarning = 10000;
@@ -62,6 +67,7 @@ Phase g_phase = e_booting;
 MxS32 g_step = 0;
 Uint64 g_stepTime = 0;
 Uint64 g_readySince = 0;
+MxS32 g_readyFrames = 0;
 Uint64 g_setupStart = 0;
 Uint64 g_playStart = 0;
 Uint64 g_lastActivity = 0;
@@ -71,8 +77,11 @@ Uint64 g_idleTimeout = 60000;
 MxBool g_waitForStart = FALSE;
 MxBool g_finale = FALSE;
 MxBool g_holdScenes = FALSE;
-MxBool g_holdMusic = FALSE;
-MxBool g_musicEnabled = FALSE;
+MxBool g_covered = TRUE;
+MxBool g_muted = FALSE;
+float g_volume = 1.0f;
+Uint64 g_revealEnd = 0;
+MxBool g_holdHorn = FALSE;
 MxBool g_finaleDone = FALSE;
 Uint64 g_finaleStart = 0;
 Uint64 g_finaleTimeout = 0;
@@ -205,6 +214,25 @@ void TrackIdle(Uint64 p_now)
 		Emit("idleWarning", extra);
 	}
 }
+
+void UpdateVolume()
+{
+	MxBool muted = g_covered || g_revealEnd || g_phase == e_ended;
+	if (muted == g_muted || !Lego() || !SoundManager() || !SoundManager()->GetEngine()) {
+		return;
+	}
+
+	ma_engine* engine = SoundManager()->GetEngine();
+	if (muted) {
+		g_volume = ma_engine_get_volume(engine);
+		ma_engine_set_volume(engine, 0.0f);
+	}
+	else {
+		ma_engine_set_volume(engine, g_volume);
+	}
+
+	g_muted = muted;
+}
 } // namespace
 
 namespace Extensions
@@ -226,6 +254,7 @@ void SetStep(MxS32 p_step, Uint64 p_now)
 	g_step = p_step;
 	g_stepTime = p_now;
 	g_readySince = 0;
+	g_readyFrames = 0;
 }
 
 MxBool Settled(MxBool p_ready, Uint64 p_now)
@@ -242,9 +271,28 @@ MxBool Settled(MxBool p_ready, Uint64 p_now)
 	return p_now - g_readySince >= c_settleTime;
 }
 
+MxBool ReadyToShow(MxBool p_ready)
+{
+	if (!p_ready) {
+		g_readyFrames = 0;
+		return FALSE;
+	}
+
+	return ++g_readyFrames > c_showFrames;
+}
+
 void Playing(const char* p_phase, Uint64 p_now)
 {
 	char extra[256];
+
+	if (g_covered) {
+		g_covered = FALSE;
+		g_revealEnd = p_now + c_revealHold;
+
+		if (Lego()) {
+			Lego()->MxOmni::Pause();
+		}
+	}
 
 	if (g_phase != e_playing) {
 		g_phase = e_playing;
@@ -266,26 +314,19 @@ void Playing(const char* p_phase, Uint64 p_now)
 	}
 }
 
+void Cover(const char* p_phase)
+{
+	g_covered = TRUE;
+	UpdateVolume();
+
+	char extra[96];
+	SDL_snprintf(extra, sizeof(extra), "\"phase\":\"%s\"", p_phase);
+	Emit("phase", extra);
+}
+
 void HoldScenes(MxBool p_hold)
 {
 	g_holdScenes = p_hold;
-}
-
-void HoldMusic(MxBool p_hold)
-{
-	if (p_hold == g_holdMusic || !BackgroundAudioManager()) {
-		return;
-	}
-
-	g_holdMusic = p_hold;
-
-	if (p_hold) {
-		g_musicEnabled = BackgroundAudioManager()->GetEnabled();
-		BackgroundAudioManager()->Enable(FALSE);
-	}
-	else {
-		BackgroundAudioManager()->Enable(g_musicEnabled);
-	}
 }
 
 void BeginFinale(const char* p_phase, Uint64 p_now, Uint64 p_timeout)
@@ -320,6 +361,8 @@ void End(const char* p_reason, const char* p_result)
 	Uint64 played = g_playStart ? now - g_playStart : 0;
 	g_phase = e_ended;
 	g_endTime = now;
+	g_revealEnd = 0;
+	g_holdHorn = FALSE;
 
 	char extra[512];
 	SDL_snprintf(
@@ -338,10 +381,7 @@ void End(const char* p_reason, const char* p_result)
 			BackgroundAudioManager()->Stop();
 		}
 
-		if (SoundManager() && SoundManager()->GetEngine()) {
-			ma_engine_set_volume(SoundManager()->GetEngine(), 0.0f);
-		}
-
+		UpdateVolume();
 		Lego()->Pause();
 	}
 }
@@ -426,10 +466,6 @@ MxBool KioskExt::HandleSwitchArea(LegoGameState::Area p_area)
 		return TRUE;
 	}
 
-	if (g_scenario->isHandover && (g_phase == e_setup || g_phase == e_playing)) {
-		KioskSession::HoldMusic(g_scenario->isHandover(p_area));
-	}
-
 	if (g_phase != e_playing || g_scenario->allowsArea(p_area)) {
 		return FALSE;
 	}
@@ -467,6 +503,32 @@ MxBool KioskExt::HandleTickleControl(const char* p_controlName)
 		   !SDL_strcasecmp(p_controlName, "Exit_Ctl");
 }
 
+MxBool KioskExt::HandleBuildIntro(MxPresenter* p_music)
+{
+	if (!g_covered && !g_revealEnd) {
+		return FALSE;
+	}
+
+	((MxAudioPresenter*) p_music)->SetVolume(0);
+
+	if (!VideoManager()->GetRender3D()) {
+		VideoManager()->SetRender3D(TRUE);
+		VideoManager()->UpdateView(0, 0, 0, 0);
+	}
+
+	return TRUE;
+}
+
+MxBool KioskExt::HandleRaceStart()
+{
+	if (!g_covered && !g_revealEnd) {
+		return FALSE;
+	}
+
+	g_holdHorn = TRUE;
+	return TRUE;
+}
+
 void KioskExt::HandleNotifyCurrentEntity(LegoWorld* p_world, const MxNotificationParam& p_param)
 {
 	if (!g_finale || !g_scenario->isFinaleAction ||
@@ -501,6 +563,24 @@ void KioskExt::Tick()
 	if (g_abortRequested.exchange(false) && g_phase != e_ended) {
 		KioskSession::End("aborted", NULL);
 	}
+
+	if (g_revealEnd && now >= g_revealEnd) {
+		g_revealEnd = 0;
+
+		if (Lego()) {
+			Lego()->MxOmni::Resume();
+		}
+
+		if (g_holdHorn) {
+			g_holdHorn = FALSE;
+
+			if (CurrentWorld() && CurrentWorld()->IsA("JetskiRace")) {
+				InvokeAction(Extra::e_start, *g_jetraceScript, JetraceScript::c_AirHorn_PlayWav, NULL);
+			}
+		}
+	}
+
+	UpdateVolume();
 
 	switch (g_phase) {
 	case e_booting:
@@ -538,7 +618,9 @@ void KioskExt::Tick()
 			}
 		}
 
-		g_scenario->step(now);
+		if (!g_revealEnd) {
+			g_scenario->step(now);
+		}
 		break;
 	case e_ended:
 #ifndef __EMSCRIPTEN__
