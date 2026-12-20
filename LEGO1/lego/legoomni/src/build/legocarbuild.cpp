@@ -3,6 +3,7 @@
 #include "copter_actions.h"
 #include "dunebuggy.h"
 #include "dunecar_actions.h"
+#include "extensions/kiosk.h"
 #include "extensions/slot_ref_tracker.h"
 #include "helicopter.h"
 #include "isle_actions.h"
@@ -1662,6 +1663,11 @@ MxS32 LegoCarBuild::GetNextIntroduction()
 // FUNCTION: BETA10 0x1006ed18
 void LegoCarBuild::TickleControl(const char* p_controlName, MxULong p_time)
 {
+	if (Extensions::Extension<Extensions::KioskExt>::Call(Extensions::Kiosk::HandleTickleControl, p_controlName)
+			.value_or(FALSE)) {
+		return;
+	}
+
 	m_tickledControl = (MxControlPresenter*) Find("MxControlPresenter", p_controlName);
 
 	MxS16 expectedState = 1 - ((p_time / 5) & 1);
@@ -1777,4 +1783,9 @@ MxBool LegoCarBuild::PlaceNextPart()
 	}
 
 	return FALSE;
+}
+
+MxBool LegoCarBuild::AllPartsPlaced()
+{
+	return m_animPresenter && m_animPresenter->AllPartsPlaced();
 }

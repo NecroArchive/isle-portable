@@ -391,6 +391,7 @@ void IsleApp::SetupVideoFlags(
 
 static void ShowFatalError(const char* p_message)
 {
+
 	if (g_isle) {
 		MxOmni::DestroyInstance();
 		delete g_isle;
@@ -403,6 +404,12 @@ static void ShowFatalError(const char* p_message)
 		SDL_DestroyWindow(window);
 		window = NULL;
 	}
+#ifdef EXTENSIONS
+	if (!g_kioskOptions.empty()) {
+		SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", p_message);
+		return;
+	}
+#endif
 	Any_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "LEGO® Island Error", p_message, NULL);
 }
 
@@ -500,6 +507,11 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 
 	switch (g_isle->ParseArguments(argc, argv)) {
 	case SDL_APP_FAILURE:
+#ifdef EXTENSIONS
+		if (!g_kioskOptions.empty()) {
+			return SDL_APP_FAILURE;
+		}
+#endif
 		Any_ShowSimpleMessageBox(
 			SDL_MESSAGEBOX_ERROR,
 			"LEGO® Island Error",
@@ -1299,7 +1311,12 @@ MxResult IsleApp::SetupWindow()
 	MxTransitionManager::configureMxTransitionManager(m_transitionType);
 	RealtimeView::SetUserMaxLOD(m_maxLod);
 	if (LegoOmni::GetInstance()) {
-		if (LegoOmni::GetInstance()->GetVideoManager() && m_drawCursor) {
+		if (
+			LegoOmni::GetInstance()->GetVideoManager()
+#ifdef EXTENSIONS
+			&& (m_drawCursor || g_kioskOptions.empty())
+#endif
+		) {
 			LegoOmni::GetInstance()->GetVideoManager()->SetCursorBitmap(m_cursorCurrentBitmap);
 		}
 		MxDirect3D* d3d = LegoOmni::GetInstance()->GetVideoManager()->GetDirect3D();
@@ -1739,29 +1756,45 @@ SDL_AppResult IsleApp::ParseArguments(int argc, char** argv)
 		}
 #ifdef EXTENSIONS
 		else if (strcmp(argv[i], "--scenario") == 0 && i + 1 < argc) {
+			g_kioskOptions["kiosk:scenario"] = argv[i + 1];
 			if (!Extensions::KioskExt::IsKnownScenario(argv[i + 1])) {
 				SDL_Log("Unknown scenario: %s", argv[i + 1]);
 				Extensions::KioskExt::ListScenarios();
 				return SDL_APP_FAILURE;
 			}
 
-			g_kioskOptions["kiosk:scenario"] = argv[i + 1];
 			consumed = 2;
 		}
 		else if (strcmp(argv[i], "--time-limit") == 0 && i + 1 < argc) {
 			g_kioskOptions["kiosk:time limit"] = argv[i + 1];
+			if (!Extensions::KioskExt::IsValidNumber("--time-limit", argv[i + 1], 0, 86400)) {
+				return SDL_APP_FAILURE;
+			}
+
 			consumed = 2;
 		}
 		else if (strcmp(argv[i], "--idle-timeout") == 0 && i + 1 < argc) {
 			g_kioskOptions["kiosk:idle timeout"] = argv[i + 1];
+			if (!Extensions::KioskExt::IsValidNumber("--idle-timeout", argv[i + 1], 0, 86400)) {
+				return SDL_APP_FAILURE;
+			}
+
 			consumed = 2;
 		}
 		else if (strcmp(argv[i], "--laps") == 0 && i + 1 < argc) {
 			g_kioskOptions["kiosk:laps"] = argv[i + 1];
+			if (!Extensions::KioskExt::IsValidNumber("--laps", argv[i + 1], 1, 9)) {
+				return SDL_APP_FAILURE;
+			}
+
 			consumed = 2;
 		}
 		else if (strcmp(argv[i], "--build-time") == 0 && i + 1 < argc) {
 			g_kioskOptions["kiosk:build time"] = argv[i + 1];
+			if (!Extensions::KioskExt::IsValidNumber("--build-time", argv[i + 1], 0, 86400)) {
+				return SDL_APP_FAILURE;
+			}
+
 			consumed = 2;
 		}
 		else if (strcmp(argv[i], "--wait-for-start") == 0) {
@@ -1794,7 +1827,7 @@ void IsleApp::DisplayArgumentHelp(const char* p_execName)
 	SDL_Log("	--idle-timeout <s>	End the kiosk scenario after this many idle seconds (0 = none)");
 	SDL_Log("	--laps <n>		Race laps in kiosk race scenarios");
 	SDL_Log("	--build-time <s>	Seconds of building before the kiosk places the remaining parts (0 = never)");
-	SDL_Log("	--wait-for-start	Hold the kiosk scenario until Kiosk_Start() is called");
+	SDL_Log("	--wait-for-start	Hold the kiosk scenario until the page starts it, or Enter, Space or a click");
 	SDL_Log("	--list-scenarios	List kiosk scenarios");
 #endif
 	SDL_Log("	--help			Show this help message");
