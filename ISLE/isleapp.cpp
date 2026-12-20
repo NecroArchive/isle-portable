@@ -126,6 +126,8 @@ IsleApp* g_isle = NULL;
 
 #ifdef EXTENSIONS
 static std::map<std::string, std::string> g_kioskOptions;
+static bool g_kioskLaunch = false;
+static bool IsKioskLaunch(int argc, char** argv);
 #endif
 
 // GLOBAL: ISLE 0x410034
@@ -405,7 +407,7 @@ static void ShowFatalError(const char* p_message)
 		window = NULL;
 	}
 #ifdef EXTENSIONS
-	if (!g_kioskOptions.empty()) {
+	if (g_kioskLaunch || Extensions::KioskExt::IsEnabled()) {
 		SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", p_message);
 		return;
 	}
@@ -454,6 +456,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 
 	SDL_SetAppMetadata("Isle Portable", NULL, "org.legoisland.Isle");
 
+#ifdef EXTENSIONS
+	g_kioskLaunch = IsKioskLaunch(argc, argv);
+#endif
+
 	SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #ifdef __DJGPP__
@@ -473,6 +479,12 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 			"\"LEGO® Island\" failed to start.\nPlease quit all other applications and try again.\nSDL error: %s",
 			SDL_GetError()
 		);
+#ifdef EXTENSIONS
+		if (g_kioskLaunch) {
+			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", buffer);
+			return SDL_APP_FAILURE;
+		}
+#endif
 		Any_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "LEGO® Island Error", buffer, NULL);
 		return SDL_APP_FAILURE;
 	}
@@ -508,7 +520,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv)
 	switch (g_isle->ParseArguments(argc, argv)) {
 	case SDL_APP_FAILURE:
 #ifdef EXTENSIONS
-		if (!g_kioskOptions.empty()) {
+		if (g_kioskLaunch) {
 			return SDL_APP_FAILURE;
 		}
 #endif
@@ -1314,7 +1326,7 @@ MxResult IsleApp::SetupWindow()
 		if (
 			LegoOmni::GetInstance()->GetVideoManager()
 #ifdef EXTENSIONS
-			&& (m_drawCursor || g_kioskOptions.empty())
+			&& (m_drawCursor || !Extensions::KioskExt::IsEnabled())
 #endif
 		) {
 			LegoOmni::GetInstance()->GetVideoManager()->SetCursorBitmap(m_cursorCurrentBitmap);
@@ -1563,11 +1575,22 @@ bool IsleApp::LoadConfig()
 				extensionDict[key] = iniparser_getstring(dict, key, NULL);
 			}
 
+			if (g_kioskLaunch && !SDL_strcmp(key, "extensions:kiosk")) {
+				g_kioskOptions.insert(extensionDict.begin(), extensionDict.end());
+				continue;
+			}
+
 			Extensions::Enable(key, std::move(extensionDict));
 		}
 	}
 
-	if (!g_kioskOptions.empty()) {
+	if (g_kioskLaunch) {
+		if (!g_kioskOptions.count("kiosk:scenario")) {
+			SDL_Log("[Kiosk] The kiosk options need a scenario (see --list-scenarios)");
+			iniparser_freedict(dict);
+			return false;
+		}
+
 		Extensions::Enable("extensions:kiosk", g_kioskOptions);
 	}
 
@@ -2040,3 +2063,20 @@ void IsleApp::DetectDoubleTap(const SDL_TouchFingerEvent& p_event)
 		lastTap = currentTap;
 	}
 }
+
+#ifdef EXTENSIONS
+static bool IsKioskLaunch(int argc, char** argv)
+{
+	const char* switches[] =
+		{"--scenario", "--time-limit", "--idle-timeout", "--laps", "--build-time", "--wait-for-start"};
+	for (int i = 1; i < argc; i++) {
+		for (const char* option : switches) {
+			if (!SDL_strcmp(argv[i], option)) {
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+#endif
